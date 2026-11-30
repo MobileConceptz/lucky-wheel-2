@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lucky Wheel - Live Stock</title>
+<link href="https://fonts.googleapis.com/css2?family=Bowlby+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{--gold:#ffd23f;--muted:#cfe3d9;--ok:#2ec27e;--low:#ff9f1c;--out:#ff3b5c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(circle at 50% 0,#14684b,#0b3d2e 45%,#06241a) fixed;color:#fff;font-family:Nunito,system-ui,sans-serif;font-weight:600;min-height:100vh}
+.wrap{max-width:900px;margin:0 auto;padding:16px}
+h1{font-family:"Bowlby One",Impact,sans-serif;font-weight:400;margin:0;font-size:clamp(24px,5vw,36px)}
+#stat{color:var(--muted);font-size:14px;margin:4px 0 14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+.card{background:rgba(255,255,255,.08);border-radius:14px;padding:12px;text-align:center;font-size:14px}
+.card b{display:block;font-size:32px;color:var(--gold);line-height:1.1}
+h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin:24px 0 6px}
+.row{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.1)}
+.num{font-weight:800;text-align:right}
+.tag{font-size:11px;font-weight:800;border-radius:999px;padding:1px 8px;margin-left:6px;color:#000;background:var(--c)}
+.bar{grid-column:1/3;height:10px;border-radius:6px;background:rgba(255,255,255,.14);overflow:hidden}
+.bar i{display:block;height:100%;border-radius:6px;background:var(--c)}
+.rec{display:grid;grid-template-columns:auto auto 1fr;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:14px}
+.rec span:first-child{color:var(--muted)}
+#gate{position:fixed;inset:0;background:rgba(0,0,0,.75);display:flex;align-items:center;justify-content:center;z-index:5}
+#gate[hidden]{display:none}
+.box{background:#7a0f1f;border-radius:16px;padding:20px;width:min(88vw,320px);text-align:center}
+.box input{font:inherit;font-size:26px;text-align:center;width:100%;margin:12px 0 6px;padding:8px;border-radius:10px;border:0;letter-spacing:.3em}
+.box button{font:inherit;font-weight:800;border:0;border-radius:999px;padding:9px 26px;background:var(--gold);color:#2a1d00;cursor:pointer}
+#gerr{color:#ffb4b4;min-height:22px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lucky Wheel - Live Stock</h1>
+  <div id="stat">Loading...</div>
+  <div class="cards" id="cards"></div>
+  <h2>Prizes (lowest stock first)</h2><div id="prizes"></div>
+  <h2>Prizes given by outlet</h2><div id="outlets"></div>
+  <h2>Latest claims</h2><div id="recent"></div>
+</div>
+<div id="gate"><div class="box"><div>Manager password</div><input id="gin" type="password" inputmode="numeric" autocomplete="off"><div id="gerr"></div><button id="gok">Open</button></div></div>
+<script>
+const API='PASTE_WEB_APP_URL_HERE',KEY='LW2-5dcf1200148849bf';
+const $=id=>document.getElementById(id);
+let pw=''; try{pw=sessionStorage.getItem('mpw')||''}catch(e){}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function load(){
+  if(!API.startsWith('http')){$('stat').textContent='Not connected: the Google Sheet link has not been added yet.';return}
+  if(!pw){$('gate').hidden=false;return}
+  try{
+    const r=await(await fetch(API,{method:'POST',body:JSON.stringify({key:KEY,action:'dashboard',password:pw})})).json();
+    if(!r.ok){if(r.error==='Wrong password'){pw='';try{sessionStorage.removeItem('mpw')}catch(e){}$('gerr').textContent='Wrong password';$('gate').hidden=false}else $('stat').textContent=r.error;return}
+    render(r);$('stat').textContent='Updated '+new Date().toLocaleTimeString()+'. Refreshes every 10 seconds.';
+  }catch(e){$('stat').textContent='No connection. Retrying...'}
+}
+function render(r){
+  const tot=r.prizes.reduce((a,p)=>a+p.total,0),giv=r.prizes.reduce((a,p)=>a+p.given,0),left=tot-giv;
+  $('cards').innerHTML=[['Total pieces',tot],['Given',giv],['Left',left],['Given %',tot?Math.round(giv/tot*100)+'%':'0%'],['Waiting to claim',r.waiting]].map(([k,v])=>`<div class="card"><b>${v}</b>${k}</div>`).join('');
+  const ps=[...r.prizes].sort((a,b)=>(a.left/(a.total||1))-(b.left/(b.total||1)));
+  $('prizes').innerHTML=ps.map(p=>{const f=p.total?p.left/p.total:0,c=p.left<=0?'var(--out)':f<=.3?'var(--low)':'var(--ok)',tag=p.left<=0?'SOLD OUT':f<=.3?'LOW':'';
+    return `<div class="row" style="--c:${c}"><div>${esc(p.name)}${tag?`<span class="tag">${tag}</span>`:''}</div><div class="num">${p.left} / ${p.total}</div><div class="bar"><i style="width:${Math.round(f*100)}%"></i></div></div>`}).join('');
+  const mx=Math.max(1,...r.outlets.map(o=>o.count));
+  $('outlets').innerHTML=r.outlets.map(o=>`<div class="row" style="--c:var(--gold)"><div>${esc(o.name)}</div><div class="num">${o.count}</div><div class="bar"><i style="width:${Math.round(o.count/mx*100)}%"></i></div></div>`).join('')||'<div class="rec">No outlets yet.</div>';
+  $('recent').innerHTML=r.recent.map(x=>`<div class="rec"><span>${esc(x.time)}</span><span>${esc(x.outlet)}</span><span>${esc(x.prize)}</span></div>`).join('')||'<div class="rec">No claims yet.</div>';
+}
+function enter(){const v=$('gin').value.trim();if(!v)return;pw=v;try{sessionStorage.setItem('mpw',pw)}catch(e){}$('gin').value='';$('gerr').textContent='';$('gate').hidden=true;load()}
+$('gok').addEventListener('click',enter);$('gin').addEventListener('keydown',e=>{if(e.key==='Enter')enter()});
+$('gate').hidden=true;load();setInterval(load,10000);
+</script>
+</body>
+</html>
