@@ -223,7 +223,7 @@ function confetti(){cf.width=innerWidth;cf.height=innerHeight;
     parts=parts.filter(p=>p.y<cf.height+20);if(parts.length)requestAnimationFrame(f);else cx.clearRect(0,0,cf.width,cf.height)})()}
 
 /* game (online: stock and records live in Google Sheets) */
-const API='PASTE_WEB_APP_URL_HERE',KEY='LW2-5dcf1200148849bf';let OUTLETS=[];
+const API='https://script.google.com/macros/s/AKfycbzR3VtEfdakmCXGip1otCzT1hIX1XTTX1MPJude1DbxG58bgV7_bPMrSTop6btBnM6Q/exec',KEY='LW2-5dcf1200148849bf';let OUTLETS=[];
 let spinId=null,online=false;
 const LS=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
 const outSel=$('outlet');

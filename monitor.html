@@ -42,7 +42,7 @@ h2{font-size:15px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold
 </div>
 <div id="gate"><div class="box"><div>Manager password</div><input id="gin" type="password" inputmode="numeric" autocomplete="off"><div id="gerr"></div><button id="gok">Open</button></div></div>
 <script>
-const API='PASTE_WEB_APP_URL_HERE',KEY='LW2-5dcf1200148849bf';
+const API='https://script.google.com/macros/s/AKfycbzR3VtEfdakmCXGip1otCzT1hIX1XTTX1MPJude1DbxG58bgV7_bPMrSTop6btBnM6Q/exec',KEY='LW2-5dcf1200148849bf';
 const $=id=>document.getElementById(id);
 let pw=''; try{pw=sessionStorage.getItem('mpw')||''}catch(e){}
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
