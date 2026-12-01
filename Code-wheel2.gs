@@ -1,6 +1,8 @@
-// Lucky Wheel 2 - stock, outlets and prize record in Google Sheets
-const KEY = 'LW2-5dcf1200148849bf';              // must match the game and monitor files
-const MANAGER_PASSWORD = '0612';    // reset stock, cancel a spin, open the monitor
+// Lucky Wheel 2 - per-outlet stock, outlet logins and prize record (Google Sheets)
+const KEY = 'LW2-5dcf1200148849bf';                       // must match the game and monitor files
+const HQ_PASSWORD = '0612';                  // head office
+const OUTLET_PASSWORDS = { PPL: '0001', BB: '8888', JW: '1000', KV: '8880' };
+const OUTLETS = Object.keys(OUTLET_PASSWORDS);
 const PRIZES = [
   ['Travel Nylon Bag', 15],
   ['Glass Water Bottle', 5],
@@ -15,122 +17,130 @@ const PRIZES = [
   ['$5 Credits (SIMBA and EIGHT only)', 5],
   ['FREE New SIM (CircleLife) 2 Mth 5G Unlimited DATA', 30],
   ['Clip On Fan', 3]
-];
+];   // [prize, total pieces] - the total is split evenly between the outlets the first time you run setup
 
 function log_() { return SpreadsheetApp.getActive().getSheetByName('Log'); }
 function stock_() { return SpreadsheetApp.getActive().getSheetByName('Stock'); }
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function err_(m, extra) { return json_(Object.assign({ ok: false, error: m }, extra || {})); }
+function auth_(pw) {
+  pw = String(pw || '');
+  if (pw === HQ_PASSWORD) return { role: 'hq' };
+  for (const o of OUTLETS) if (OUTLET_PASSWORDS[o] === pw) return { role: 'outlet', outlet: o };
+  return null;
+}
 
-// Run this once: creates the Stock, Log and Outlets tabs
+// Run this once: creates the Log and Stock tabs
 function setup() {
-  const ss = SpreadsheetApp.getActive();
+  const ss = SpreadsheetApp.getActive(), n = OUTLETS.length, COLS = 'BCDEFGHI';
   if (!log_()) {
     const log = ss.insertSheet('Log');
-    log.appendRow(['Time', 'Status', 'Outlet', 'Prize', 'Invoice No.', 'Customer Name', 'Customer Phone', 'Spin ID', 'Claimed Time']);
-    log.setFrozenRows(1); log.getRange(1, 1, 1, 9).setFontWeight('bold');
-    log.getRange('G:G').setNumberFormat('@');
+    log.appendRow(['Time', 'Status', 'Outlet', 'Prize', 'Spin ID', 'Claimed Time']);
+    log.setFrozenRows(1); log.getRange(1, 1, 1, 6).setFontWeight('bold');
   }
   if (!stock_()) {
     const st = ss.insertSheet('Stock');
-    st.appendRow(['Prize', 'Total', 'Given', 'Left']);
+    st.appendRow(['Prize'].concat(OUTLETS.map(o => o + ' stock'), OUTLETS.map(o => o + ' left'), ['Total left']));
     PRIZES.forEach((p, i) => {
-      const r = i + 2;
-      st.appendRow([p[0], p[1], '=COUNTIFS(Log!D:D,A' + r + ',Log!B:B,"Claimed")', '=B' + r + '-C' + r]);
+      const r = i + 2, base = Math.floor(p[1] / n), extra = p[1] % n;
+      const alloc = OUTLETS.map((o, k) => base + (k < extra ? 1 : 0));
+      const left = OUTLETS.map((o, k) => '=' + COLS[k] + r + '-COUNTIFS(Log!$D:$D,$A' + r + ',Log!$C:$C,"' + o + '",Log!$B:$B,"Claimed")');
+      st.appendRow([p[0]].concat(alloc, left, ['=SUM(F' + r + ':I' + r + ')']));
     });
-    st.setFrozenRows(1); st.getRange(1, 1, 1, 4).setFontWeight('bold'); st.setColumnWidth(1, 380);
-  }
-  if (!ss.getSheetByName('Outlets')) {
-    const o = ss.insertSheet('Outlets');
-    o.appendRow(['Outlet']);
-    ['PPL', 'BB', 'KV', 'JW', 'Outlet 5'].forEach(n => o.appendRow([n]));
-    o.getRange(1, 1).setFontWeight('bold');
-    o.getRange('D1').setValue('Outlet names are in column A. Replace Outlet 5 with the fifth outlet name.');
+    st.setFrozenRows(1); st.getRange(1, 1, 1, 2 * n + 2).setFontWeight('bold'); st.setColumnWidth(1, 380);
   }
 }
 
-function outlets_() {
-  const s = SpreadsheetApp.getActive().getSheetByName('Outlets');
-  if (!s || s.getLastRow() < 2) return [];
-  return s.getRange(2, 1, s.getLastRow() - 1, 1).getValues().map(r => String(r[0]).trim()).filter(x => x);
-}
 function prizes_() {
   SpreadsheetApp.flush();
-  const s = stock_(), v = s.getRange(2, 1, s.getLastRow() - 1, 4).getValues();
-  return v.map(r => ({ name: String(r[0]), total: Number(r[1]), given: Number(r[2]), left: Number(r[3]) }));
+  const s = stock_(), n = OUTLETS.length;
+  const v = s.getRange(2, 1, s.getLastRow() - 1, 2 * n + 2).getValues();
+  return v.map(r => ({
+    name: String(r[0]),
+    alloc: OUTLETS.map((o, k) => Number(r[1 + k])),
+    left: OUTLETS.map((o, k) => Number(r[1 + n + k]))
+  }));
 }
 function pending_(outlet) {
   const l = log_(), n = l.getLastRow();
   if (n < 2) return null;
-  const v = l.getRange(2, 1, n - 1, 9).getValues();
-  for (let i = v.length - 1; i >= 0; i--) if (v[i][1] === 'Spun' && v[i][2] === outlet) return { spinId: v[i][7], prize: v[i][3] };
+  const v = l.getRange(2, 1, n - 1, 6).getValues();
+  for (let i = v.length - 1; i >= 0; i--) if (v[i][1] === 'Spun' && v[i][2] === outlet) return { spinId: v[i][4], prize: v[i][3] };
   return null;
 }
 function row_(id) {
-  const f = log_().getRange('H:H').createTextFinder(String(id)).matchEntireCell(true).findNext();
+  const f = log_().getRange('E:E').createTextFinder(String(id)).matchEntireCell(true).findNext();
   return f ? f.getRow() : 0;
 }
-function dash_(b) {
-  if (b.password !== MANAGER_PASSWORD) return err_('Wrong password');
-  const tz = Session.getScriptTimeZone(), l = log_(), n = l.getLastRow();
-  const v = n > 1 ? l.getRange(2, 1, n - 1, 9).getValues() : [];
+function state_(outlet) {
+  const k = OUTLETS.indexOf(outlet);
+  return json_({ ok: true, outlet: outlet, prizes: prizes_().map(p => ({ name: p.name, alloc: p.alloc[k], left: p.left[k] })), pending: pending_(outlet) });
+}
+function dash_() {
+  const ps = prizes_(), l = log_(), n = l.getLastRow(), tz = Session.getScriptTimeZone();
+  const v = n > 1 ? l.getRange(2, 1, n - 1, 6).getValues() : [];
   const claimed = v.filter(r => r[1] === 'Claimed');
   return json_({
     ok: true,
-    prizes: prizes_(),
-    outlets: outlets_().map(o => ({ name: o, count: claimed.filter(r => r[2] === o).length })),
-    recent: claimed.slice(-15).reverse().map(r => ({ time: Utilities.formatDate(new Date(r[8] || r[0]), tz, 'dd/MM HH:mm'), outlet: r[2], prize: r[3] })),
-    waiting: v.filter(r => r[1] === 'Spun').length
+    outlets: OUTLETS.map((o, k) => {
+      const alloc = ps.reduce((a, p) => a + p.alloc[k], 0), left = ps.reduce((a, p) => a + p.left[k], 0);
+      return { name: o, alloc: alloc, left: left, given: alloc - left, waiting: v.filter(r => r[1] === 'Spun' && r[2] === o).length };
+    }),
+    prizes: ps.map(p => ({ name: p.name, alloc: p.alloc, left: p.left })),
+    recent: claimed.slice(-20).reverse().map(r => ({ time: Utilities.formatDate(new Date(r[5] || r[0]), tz, 'dd/MM HH:mm'), outlet: r[2], prize: r[3] }))
   });
 }
 
-function doGet(e) {
-  if (e.parameter.key !== KEY) return err_('Bad key');
-  return json_({ ok: true, prizes: prizes_(), outlets: outlets_(), pending: pending_(e.parameter.outlet || '') });
-}
+function doGet() { return json_({ ok: true, info: 'Lucky Wheel 2' }); }
 
 function doPost(e) {
   let b;
   try { b = JSON.parse(e.postData.contents); } catch (x) { return err_('Bad request'); }
   if (b.key !== KEY) return err_('Bad key');
-  if (b.action === 'dashboard') return dash_(b);
+  const who = auth_(b.pw);
+  if (!who) return err_('Wrong password');
+  if (b.action === 'login') return json_({ ok: true, role: who.role, outlet: who.outlet || '' });
+  if (b.action === 'dashboard') return who.role === 'hq' ? dash_() : err_('Head office only.');
+  if (b.action === 'state') return who.role === 'outlet' ? state_(who.outlet) : err_('Use an outlet password.');
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     const l = log_();
     if (b.action === 'spin') {
-      if (!b.outlet) return err_('Select an outlet first.');
-      const pd = pending_(b.outlet);
+      if (who.role !== 'outlet') return err_('Use an outlet password.');
+      const pd = pending_(who.outlet);
       if (pd) return err_('A spin is waiting to be claimed.', { pending: pd });
-      const ps = prizes_().filter(p => p.left > 0);
-      if (!ps.length) return err_('All gifts are given.');
-      let r = Math.random() * ps.reduce((a, p) => a + p.left, 0), pick = ps[0];
-      for (const p of ps) { r -= p.left; if (r <= 0) { pick = p; break; } }
+      const k = OUTLETS.indexOf(who.outlet);
+      const ps = prizes_().filter(p => p.left[k] > 0);
+      if (!ps.length) return err_('No gifts left for this outlet. Ask head office to add stock.');
+      let r = Math.random() * ps.reduce((a, p) => a + p.left[k], 0), pick = ps[0];
+      for (const p of ps) { r -= p.left[k]; if (r <= 0) { pick = p; break; } }
       const id = Utilities.getUuid().slice(0, 8);
-      l.appendRow([new Date(), 'Spun', b.outlet, pick.name, '', '', '', id, '']);
+      l.appendRow([new Date(), 'Spun', who.outlet, pick.name, id, '']);
       return json_({ ok: true, spinId: id, prize: pick.name });
     }
     if (b.action === 'claim') {
+      if (who.role !== 'outlet') return err_('Use an outlet password.');
       const row = row_(b.spinId);
       if (!row) return err_('Spin not found.', { closed: true });
-      const rec = l.getRange(row, 1, 1, 9).getValues()[0];
+      const rec = l.getRange(row, 1, 1, 6).getValues()[0];
+      if (rec[2] !== who.outlet) return err_('This spin belongs to another outlet.', { closed: true });
       if (rec[1] !== 'Spun') return err_('This spin is already closed.', { closed: true });
+      const k = OUTLETS.indexOf(who.outlet);
       const p = prizes_().find(x => x.name === rec[3]);
-      if (!p || p.left < 1) { l.getRange(row, 2).setValue('Sold out'); return err_('This prize just ran out. Spin again.', { closed: true }); }
+      if (!p || p.left[k] < 1) { l.getRange(row, 2).setValue('Sold out'); return err_('This prize just ran out. Spin again.', { closed: true }); }
       l.getRange(row, 2).setValue('Claimed');
-      l.getRange(row, 5, 1, 2).setValues([[b.invoice, b.name]]);
-      l.getRange(row, 7).setNumberFormat('@').setValue(b.phone);
-      l.getRange(row, 9).setValue(new Date());
+      l.getRange(row, 6).setValue(new Date());
       return json_({ ok: true });
     }
     if (b.action === 'void') {
-      if (b.password !== MANAGER_PASSWORD) return err_('Wrong password');
+      if (String(b.hq || '') !== HQ_PASSWORD) return err_('Wrong head office password');
       const row = row_(b.spinId);
       if (row && l.getRange(row, 2).getValue() === 'Spun') l.getRange(row, 2).setValue('Cancelled');
       return json_({ ok: true });
     }
     if (b.action === 'reset') {
-      if (b.password !== MANAGER_PASSWORD) return err_('Wrong password');
+      if (who.role !== 'hq') return err_('Head office only.');
       if (l.getLastRow() > 1) {
         const name = 'Log ' + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HHmm');
         l.copyTo(SpreadsheetApp.getActive()).setName(name);

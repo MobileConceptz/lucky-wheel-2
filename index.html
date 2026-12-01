@@ -60,7 +60,8 @@ canvas#wheel{width:100%;height:100%;display:block}
 .pwbox input{font:inherit;font-size:28px;text-align:center;letter-spacing:.3em;width:100%;margin:12px 0 6px;padding:8px;border-radius:10px;border:0}
 #pwerr{color:#ffb4b4;min-height:22px}
 .pwb button{font:inherit;font-weight:800;border:0;border-radius:999px;padding:8px 22px;margin:4px;cursor:pointer}
-#pwok{background:var(--lamp);color:var(--lamp-ink)}
+#pwok,#lok{background:var(--lamp);color:var(--lamp-ink)}
+#lerr{color:#ffb4b4;min-height:22px}
 </style>
 </head>
 <body>
@@ -68,19 +69,19 @@ canvas#wheel{width:100%;height:100%;display:block}
 <div class="wrap">
   <header>
     <h1>Lucky Wheel</h1>
-    <div class="tools"><button id="mute" aria-pressed="false">Sound on</button><button id="reset">Reset stock</button></div>
+    <div class="tools"><button id="mute" aria-pressed="false">Sound on</button><button id="logout">Log out</button></div>
   </header>
-  <div class="outlet"><label>Outlet <select id="outlet"></select></label></div>
+  <div class="outlet" id="who"></div>
   <div class="wheelbox"><canvas id="wheel" aria-label="Prize wheel"></canvas><div class="ptr"></div></div>
   <button id="spin">SPIN</button>
   <div id="msg">Press SPIN to win a gift</div>
   <div class="result" id="result" hidden>
     <div class="rk">You won</div><div class="rn" id="rn"></div>
-    <div class="frm" id="frm"><input id="f_inv" placeholder="Invoice number" autocomplete="off"><input id="f_name" placeholder="Customer name" autocomplete="off"><input id="f_ph" type="tel" placeholder="Customer phone number" autocomplete="off"></div>
-    <button id="claim">Gift given</button><button class="ghost" id="void">Cancel spin (manager)</button>
+    <button id="claim">Gift given</button><button class="ghost" id="void">Cancel spin (head office)</button>
   </div>
   <div class="stock" id="stock"></div>
 </div>
+<div class="pw" id="login" hidden><div class="pwbox"><div>Outlet password</div><input id="lin" type="password" inputmode="numeric" autocomplete="off"><div id="lerr"></div><div class="pwb"><button id="lok">Log in</button></div></div></div>
 <div class="pw" id="pw" hidden><div class="pwbox"><div id="pwt">Enter password to reset stock</div><input id="pwin" type="password" inputmode="numeric" maxlength="8" autocomplete="off"><div id="pwerr"></div><div class="pwb"><button id="pwok">OK</button><button id="pwno">Cancel</button></div></div></div>
 <script>
 const G=[
@@ -222,45 +223,52 @@ function confetti(){cf.width=innerWidth;cf.height=innerHeight;
     parts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.35;p.r+=p.vr;cx.save();cx.translate(p.x,p.y);cx.rotate(p.r);cx.fillStyle=p.c;cx.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);cx.restore()});
     parts=parts.filter(p=>p.y<cf.height+20);if(parts.length)requestAnimationFrame(f);else cx.clearRect(0,0,cf.width,cf.height)})()}
 
-/* game (online: stock and records live in Google Sheets) */
-const API='https://script.google.com/macros/s/AKfycbzR3VtEfdakmCXGip1otCzT1hIX1XTTX1MPJude1DbxG58bgV7_bPMrSTop6btBnM6Q/exec',KEY='LW2-5dcf1200148849bf';let OUTLETS=[];
-let spinId=null,online=false;
+/* game (online: outlet login, stock and records live in Google Sheets) */
+const API='https://script.google.com/macros/s/AKfycbzR3VtEfdakmCXGip1otCzT1hIX1XTTX1MPJude1DbxG58bgV7_bPMrSTop6btBnM6Q/exec',KEY='LW2-5dcf1200148849bf';
+let spinId=null,online=false,PW=null,OUTLET='';
 const LS=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
-const outSel=$('outlet');
-function setOutlets(list){const cur=outSel.value||LS('wheel2Outlet');OUTLETS=list;outSel.innerHTML='<option value="">Select outlet</option>'+list.map(o=>`<option>${o}</option>`).join('');if(list.includes(cur))outSel.value=cur}
-setOutlets([]);
-outSel.addEventListener('change',()=>{try{localStorage.setItem('wheel2Outlet',outSel.value)}catch(e){}sync()});
-async function call(body){const r=await fetch(API,{method:'POST',body:JSON.stringify(Object.assign({key:KEY},body))});return r.json()}
+async function call(body){const r=await fetch(API,{method:'POST',body:JSON.stringify(Object.assign({key:KEY,pw:PW},body))});return r.json()}
+function showLogin(m){PW=null;OUTLET='';online=false;try{localStorage.removeItem('wheel2Pw')}catch(e){}
+  $('who').textContent='';$('lin').value='';$('lerr').textContent=m||'';$('login').hidden=false;setTimeout(()=>$('lin').focus(),50);refresh()}
+async function doLogin(saved){
+  const pw=saved||$('lin').value.trim();if(!pw)return;
+  if(!saved)$('lerr').textContent='Checking...';
+  let r;try{PW=pw;r=await call({action:'login'})}catch(e){r={ok:false,error:'No connection. Try again.'}}
+  if(!r.ok){PW=null;if(saved&&r.error!=='Wrong password'){PW=pw;online=false;refresh();return}showLogin(r.error==='Wrong password'?'Wrong password':(r.error||'Try again'));return}
+  if(r.role==='hq'){showLogin('Head office: please use the monitor page.');return}
+  OUTLET=r.outlet;try{localStorage.setItem('wheel2Pw',pw)}catch(e){}
+  $('login').hidden=true;$('who').textContent='Outlet: '+OUTLET;await sync();
+}
 async function sync(){
-  if(busy)return;
+  if(busy||!PW)return;
   try{
     if(!API.startsWith('http'))throw new Error('no api');
-    const r=await(await fetch(API+'?action=state&key='+encodeURIComponent(KEY)+'&outlet='+encodeURIComponent(outSel.value))).json();
-    if(!r.ok)throw new Error(r.error);
+    const r=await call({action:'state'});
+    if(!r.ok){if(r.error==='Wrong password'){showLogin('Password changed. Log in again.');return}throw new Error(r.error)}
     G.forEach((g,i)=>{const p=r.prizes.find(x=>x.name===g.n);rem[i]=p?p.left:0});
-    online=true;if(r.outlets)setOutlets(r.outlets);
+    online=true;if(r.outlet){OUTLET=r.outlet;$('who').textContent='Outlet: '+OUTLET}
     if(r.pending&&won<0){const i=G.findIndex(g=>g.n===r.pending.prize);if(i>=0)showResult(i,r.pending.spinId)}
   }catch(e){online=false}
   refresh();
 }
 function refresh(){
-  $('stock').innerHTML=G.map((g,i)=>`<div class="chip${rem[i]<=0?' out':''}" style="--c:${PAL[i]}"><i></i>${g.n.length>26?g.l.replace('\n',' '):g.n}<b>${rem[i]}</b></div>`).join('');
+  $('stock').innerHTML=PW?G.map((g,i)=>`<div class="chip${rem[i]<=0?' out':''}" style="--c:${PAL[i]}"><i></i>${g.n.length>26?g.l.replace('\n',' '):g.n}<b>${rem[i]}</b></div>`).join(''):'';
   if(busy)return;
   const none=online&&rem.every(q=>q<=0),lock=won>=0;
-  spinBtn.disabled=!online||none||lock;
-  spinBtn.textContent=!online?'NOT CONNECTED':none?'ALL GIFTS GIVEN':lock?'CLAIM GIFT FIRST':'SPIN';
-  if(!online)msg.textContent=API.startsWith('http')?'Cannot reach the Google Sheet. Check the internet. Retrying...':'Not connected: the Google Sheet link has not been added yet.';
-  else if(none)msg.textContent='All gifts are given. Ask the manager to reset the stock.';
+  spinBtn.disabled=!PW||!online||none||lock;
+  spinBtn.textContent=!PW?'LOG IN':!online?'NOT CONNECTED':none?'NO GIFTS LEFT':lock?'CLAIM GIFT FIRST':'SPIN';
+  if(PW&&!online)msg.textContent=API.startsWith('http')?'Cannot reach the Google Sheet. Check the internet. Retrying...':'Not connected: the Google Sheet link has not been added yet.';
+  else if(none)msg.textContent='No gifts left for this outlet. Ask head office to add stock.';
 }
 async function spin(){
-  if(busy||won>=0)return;
-  if(!outSel.value){msg.textContent='Select your outlet first.';return}
+  if(busy||won>=0||!PW)return;
   ac();busy=true;spinBtn.disabled=true;spinBtn.textContent='...';msg.textContent='Connecting...';
-  let r;try{r=await call({action:'spin',outlet:outSel.value})}catch(e){r={ok:false,error:'No connection. Try again.'}}
+  let r;try{r=await call({action:'spin'})}catch(e){r={ok:false,error:'No connection. Try again.'}}
   const t=r.ok?G.findIndex(g=>g.n===r.prize):-1;
   if(!r.ok||t<0){
     busy=false;
-    if(r.pending){const i=G.findIndex(g=>g.n===r.pending.prize);if(i>=0)showResult(i,r.pending.spinId);msg.textContent='A spin is waiting to be claimed. Claim it first, or ask the manager to cancel it.'}
+    if(r.error==='Wrong password'){showLogin('Password changed. Log in again.');return}
+    if(r.pending){const i=G.findIndex(g=>g.n===r.pending.prize);if(i>=0)showResult(i,r.pending.spinId);msg.textContent='A spin is waiting to be claimed. Claim it first, or ask head office to cancel it.'}
     else msg.textContent=r.error||'Something went wrong. Try again.';
     await sync();return;
   }
@@ -276,9 +284,8 @@ async function spin(){
 }
 function showResult(t,id){
   won=t;spinId=id;$('rn').textContent=G[t].n;
-  ['f_inv','f_name','f_ph'].forEach(k=>$(k).value='');
-  $('frm').hidden=false;$('claim').hidden=false;$('void').hidden=false;$('result').hidden=false;
-  msg.textContent='Fill in the customer details, then tap "Gift given".';refresh();
+  $('claim').hidden=false;$('void').hidden=false;$('result').hidden=false;
+  msg.textContent='Give the gift to the customer, then tap "Gift given".';refresh();
 }
 function done(t){
   spinning=false;music(false);$('disco').classList.remove('on');
@@ -287,31 +294,30 @@ function done(t){
 }
 $('claim').addEventListener('click',async()=>{
   if(won<0||!spinId)return;
-  const inv=$('f_inv').value.trim(),nm=$('f_name').value.trim(),ph=$('f_ph').value.trim();
-  if(!inv||!nm||ph.length<8){msg.textContent='Enter the invoice number, customer name and phone number.';return}
   $('claim').disabled=true;msg.textContent='Saving...';
-  let r;try{r=await call({action:'claim',spinId,invoice:inv,name:nm,phone:ph})}catch(e){r={ok:false,error:'No connection. Try again.'}}
+  let r;try{r=await call({action:'claim',spinId})}catch(e){r={ok:false,error:'No connection. Try again.'}}
   $('claim').disabled=false;
   if(!r.ok){msg.textContent=r.error||'Could not save. Try again.';if(r.closed){won=-1;spinId=null;$('result').hidden=true}await sync();return}
-  $('frm').hidden=true;$('claim').hidden=true;$('void').hidden=true;$('rn').textContent+=' (recorded)';
+  $('claim').hidden=true;$('void').hidden=true;$('rn').textContent+=' (recorded)';
   const g=G[won].n;won=-1;spinId=null;await sync();msg.textContent='Saved: '+g+'. You can spin again.';
 });
-let pwMode='reset';
-function askPw(mode){pwMode=mode;$('pwt').textContent=mode==='void'?'Manager password to cancel this spin':'Enter password to reset stock';$('pwin').value='';$('pwerr').textContent='';$('pw').hidden=false;setTimeout(()=>$('pwin').focus(),50)}
+function askPw(){$('pwt').textContent='Head office password to cancel this spin';$('pwin').value='';$('pwerr').textContent='';$('pw').hidden=false;setTimeout(()=>$('pwin').focus(),50)}
 async function tryPw(){
   $('pwerr').textContent='Checking...';
-  let r;try{r=await call({action:pwMode,password:$('pwin').value,spinId})}catch(e){r={ok:false,error:'No connection'}}
+  let r;try{r=await call({action:'void',hq:$('pwin').value,spinId})}catch(e){r={ok:false,error:'No connection'}}
   if(!r.ok){$('pwerr').textContent=r.error||'Wrong password';$('pwin').value='';return}
   $('pw').hidden=true;won=-1;spinId=null;$('result').hidden=true;
-  await sync();msg.textContent=pwMode==='void'?'Spin cancelled.':'Stock reset. Old records are saved in the sheet.';
+  await sync();msg.textContent='Spin cancelled.';
 }
-$('reset').addEventListener('click',()=>{if(!busy)askPw('reset')});
-$('void').addEventListener('click',()=>{if(!busy&&spinId)askPw('void')});
+$('void').addEventListener('click',()=>{if(!busy&&spinId)askPw()});
 $('pwok').addEventListener('click',tryPw);$('pwno').addEventListener('click',()=>{$('pw').hidden=true});
 $('pwin').addEventListener('keydown',e=>{if(e.key==='Enter')tryPw()});
+$('lok').addEventListener('click',()=>doLogin());$('lin').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});
+$('logout').addEventListener('click',()=>{if(!busy){won=-1;spinId=null;$('result').hidden=true;showLogin('')}});
 spinBtn.addEventListener('click',spin);
 $('mute').addEventListener('click',e=>{muted=!muted;e.target.textContent=muted?'Sound off':'Sound on';e.target.setAttribute('aria-pressed',muted)});
-sync();setInterval(()=>{if(!busy&&won<0)sync()},15000);
+setInterval(()=>{if(!busy&&won<0&&PW)sync()},15000);
+const savedPw=LS('wheel2Pw');if(savedPw)doLogin(savedPw);else showLogin('');
 </script>
 </body>
 </html>
